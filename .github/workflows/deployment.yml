@@ -1,0 +1,81 @@
+name: Server Deployment
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - dev
+      - staging
+      - main
+
+jobs:
+  deployment:
+    name: Deploy to ${{ github.ref_name }} server
+    runs-on: ubuntu-latest
+    environment: ${{ github.ref_name }}
+
+    steps:
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+
+      - name: Setup SSH
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/id_rsa
+          chmod 600 ~/.ssh/id_rsa
+          ssh-keyscan -H ${{ vars.SSH_HOST }} >> ~/.ssh/known_hosts
+
+      - name: Test SSH connection
+        run: |
+          ssh -i ~/.ssh/id_rsa -o BatchMode=yes \
+            ${{ vars.SSH_USER }}@${{ vars.SSH_HOST }} "echo 'SSH OK'"
+
+     
+      - name: Deploy application
+        run: |
+          ssh -i ~/.ssh/id_rsa ${{ vars.SSH_USER }}@${{ vars.SSH_HOST }} << 'EOF'
+            set -e
+
+            echo "Starting Deployment..."
+
+            # Ensure SSH config exists
+            mkdir -p ~/.ssh
+            chmod 700 ~/.ssh
+
+            # Trust GitHub host (fix Host key verification failed)
+            ssh-keyscan github.com >> ~/.ssh/known_hosts
+
+            # Go to project directory
+            cd ${{ vars.WORK_DIR }}
+
+            echo "Loading NVM..."
+            export NVM_DIR="$HOME/.nvm"
+            . "$NVM_DIR/nvm.sh"
+
+            # Use default Node (you already set default -> v20)
+            nvm use default
+
+            echo "Node Version:"
+            node -v
+            echo "NPM Version:"
+            npm -v
+
+            echo "Updating Code..."
+            git fetch origin
+            git checkout ${{ github.ref_name }}
+            git reset --hard origin/${{ github.ref_name }}
+
+            echo "Installing Dependencies..."
+            npm ci
+
+            echo "Building Project..."
+            npm run build
+
+            echo "Deployment Completed!"
+          EOF
+
+  
+      - name: Cleanup SSH
+        run: rm -rf ~/.ssh
